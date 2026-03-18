@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>관리자 · 멋쟁이사자처럼 계명대</title>
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    body { padding: 28px 16px 64px; }
+
+    header { text-align: center; margin-bottom: 24px; }
+    header h1 { font-size: 20px; font-weight: 900; color: #fff; }
+    header p  { font-size: 13px; color: #888; margin-top: 6px; }
+
+    /* ── 인증 화면 ── */
+    .lock {
+      max-width: 480px;
+      margin: 60px auto 0;
+      background: #121212;
+      border: 1px solid rgba(255, 152, 0, 0.22);
+      border-radius: 18px;
+      padding: 32px 28px;
+      box-shadow: 0 4px 30px rgba(0, 0, 0, 0.7);
+      text-align: center;
+    }
+    .lock h2 { font-size: 18px; font-weight: 900; }
+    .lock p.desc { margin-top: 8px; font-size: 13px; color: #888; }
+
+    .lock input {
+      margin-top: 16px;
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1.5px solid #2a2a2a;
+      background: #151515;
+      color: #f5f5f5;
+      font-size: 15px;
+      font-weight: 800;
+      outline: none;
+      text-align: center;
+      letter-spacing: 3px;
+      font-family: inherit;
+    }
+    .lock input:focus { border-color: #ff9800; }
+
+    .lock-buttons {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+
+    .lock-error { margin-top: 12px; color: #ff8a65; font-size: 13px; font-weight: 800; min-height: 20px; }
+
+    /* ── 툴바 ── */
+    .toolbar {
+      display: none;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      max-width: 1200px;
+      margin: 0 auto 20px;
+    }
+    .count { font-size: 13px; color: #777; padding: 0 4px; }
+    .hint { width: 100%; text-align: center; font-size: 12px; color: #555; }
+
+    /* ── 그리드 (기본 숨김) ── */
+    #grid { display: none; }
+
+    /* ── 드래그 ── */
+    .card {
+      cursor: grab;
+      user-select: none;
+      touch-action: manipulation;
+      transition: transform 0.1s, opacity 0.1s;
+    }
+    .card:hover { border-color: rgba(255, 152, 0, 0.4); }
+    .card.dragging { opacity: 0.5; cursor: grabbing; transform: scale(0.98); }
+
+    @media (max-width: 520px) {
+      body { padding: 18px 14px 56px; }
+      header h1 { font-size: 18px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>관리자 · 멋쟁이사자처럼 계명대</h1>
+    <p>카드를 드래그해서 원하는 순서로 배치</p>
+  </header>
+
+  <div class="lock" id="lock">
+    <h2>🔐 관리자 인증</h2>
+    <p class="desc">비밀 코드를 입력하세요</p>
+    <input type="password" id="codeInput" placeholder="코드 입력" autocomplete="current-password" />
+    <div class="lock-buttons">
+      <button class="btn" id="verifyBtn">확인</button>
+      <button class="btn subtle" type="button" onclick="location.href='index.html'">← 카드로</button>
+    </div>
+    <p class="lock-error" id="lockError"></p>
+  </div>
+
+  <div class="toolbar" id="toolbar">
+    <button class="btn subtle" id="refreshBtn">새로고침</button>
+    <button class="btn subtle" id="resetOrderBtn">정렬 초기화</button>
+    <span class="count" id="countLabel"></span>
+    <span class="hint">카드를 꾹 눌러 드래그하면 순서가 저장됩니다 (이 브라우저 기준)</span>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <script src="card-render.js"></script>
+  <script>
+    const ORDER_KEY = "kmulion.admin.order.v1";
+
+    const lock         = document.getElementById("lock");
+    const toolbar      = document.getElementById("toolbar");
+    const grid         = document.getElementById("grid");
+    const codeInput    = document.getElementById("codeInput");
+    const verifyBtn    = document.getElementById("verifyBtn");
+    const lockError    = document.getElementById("lockError");
+    const refreshBtn   = document.getElementById("refreshBtn");
+    const resetOrderBtn= document.getElementById("resetOrderBtn");
+    const countLabel   = document.getElementById("countLabel");
+
+    let configFields = [];
+    let rows = [];
+    let order = [];
+    let draggingEl = null;
+
+    /* ── 순서 저장/복원 ── */
+    function saveOrder() {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+    }
+
+    function loadOrder() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(ORDER_KEY) || "null");
+        order = Array.isArray(raw) ? raw : [];
+      } catch { order = []; }
+    }
+
+    function applyOrder(rowsInput) {
+      const byKey = new Map(rowsInput.map(r => [String(r.timestamp || ""), r]));
+      const used = new Set();
+      const ordered = [];
+
+      for (const k of order) {
+        const row = byKey.get(String(k));
+        if (row) { ordered.push(row); used.add(String(k)); }
+      }
+      for (const r of rowsInput) {
+        const k = String(r.timestamp || "");
+        if (!used.has(k)) ordered.push(r);
+      }
+
+      order = ordered.map(r => String(r.timestamp || ""));
+      saveOrder();
+      return ordered;
+    }
+
+    /* ── 렌더 & 드래그 앤 드롭 ── */
+    function render() {
+      const orderedRows = applyOrder(rows);
+      grid.innerHTML = orderedRows.map(r => buildCard(r, configFields)).join("");
+      countLabel.textContent = `총 ${orderedRows.length}명`;
+      bindDnD();
+    }
+
+    function bindDnD() {
+      grid.querySelectorAll(".card").forEach(card => {
+        card.setAttribute("draggable", "true");
+
+        card.addEventListener("dragstart", e => {
+          draggingEl = card;
+          card.classList.add("dragging");
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", card.dataset.key || "");
+        });
+
+        card.addEventListener("dragend", () => {
+          card.classList.remove("dragging");
+          draggingEl = null;
+          order = [...grid.querySelectorAll(".card")].map(el => el.dataset.key || "");
+          saveOrder();
+        });
+      });
+
+      grid.addEventListener("dragover", e => {
+        e.preventDefault();
+        if (!draggingEl) return;
+        const after = getDragAfterElement(grid, e.clientY);
+        if (after == null) grid.appendChild(draggingEl);
+        else grid.insertBefore(draggingEl, after);
+      }, { passive: false });
+    }
+
+    function getDragAfterElement(container, y) {
+      const els = [...container.querySelectorAll(".card:not(.dragging)")];
+      return els.reduce((closest, child) => {
+        const box = child.getBoundingClientRect();
+        const offset = y - box.top - box.height / 2;
+        if (offset < 0 && offset > closest.offset) return { offset, element: child };
+        return closest;
+      }, { offset: Number.NEGATIVE_INFINITY, element: null }).element;
+    }
+
+    // buildCard에 data-key 속성 추가 래퍼
+    function buildAdminCard(row, fields) {
+      const html = buildCard(row, fields);
+      const key = escapeHtml(String(row.timestamp || ""));
+      return html.replace('<div class="card">', `<div class="card" data-key="${key}">`);
+    }
+
+    /* ── 데이터 로드 ── */
+    async function load() {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "불러오는 중...";
+      grid.innerHTML = "";
+
+      try {
+        const [cfgRes, dataRes] = await Promise.all([
+          fetch(`${API_URL}?action=config`),
+          fetch(`${API_URL}?action=data`),
+        ]);
+        const [cfg, dataJson] = await Promise.all([cfgRes.json(), dataRes.json()]);
+        if (cfg.result !== "success") throw new Error("설정 로드 실패");
+        if (dataJson.result !== "success") throw new Error("데이터 로드 실패");
+
+        configFields = (cfg.fields || []).filter(f => f.type !== "image");
+        rows = (dataJson.data || []).slice().reverse();
+
+        // render에서 buildAdminCard 사용
+        const orderedRows = applyOrder(rows);
+        grid.innerHTML = orderedRows.map(r => buildAdminCard(r, configFields)).join("");
+        countLabel.textContent = `총 ${orderedRows.length}명`;
+        bindDnD();
+
+      } catch (err) {
+        console.error(err);
+        grid.innerHTML = `<div style="grid-column:1/-1;color:#ff8a65;font-weight:900;text-align:center;padding:40px 0;">불러오기 실패: ${escapeHtml(err.message)}</div>`;
+      } finally {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = "새로고침";
+      }
+    }
+
+    /* ── 인증 ── */
+    async function verify() {
+      const code = codeInput.value.trim();
+      if (!code) return;
+      lockError.textContent = "";
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = "확인 중...";
+
+      try {
+        const res  = await fetch(`${API_URL}?action=verify&code=${encodeURIComponent(code)}`);
+        const json = await res.json();
+        if (json.result !== "success") throw new Error("코드가 틀렸습니다.");
+
+        loadOrder();
+        lock.style.display = "none";
+        toolbar.style.display = "flex";
+        grid.style.display = "grid";
+        await load();
+      } catch (err) {
+        lockError.textContent = err.message || "인증 실패";
+      } finally {
+        verifyBtn.disabled = false;
+        verifyBtn.textContent = "확인";
+      }
+    }
+
+    verifyBtn.addEventListener("click", verify);
+    codeInput.addEventListener("keydown", e => { if (e.key === "Enter") verify(); });
+    refreshBtn.addEventListener("click", load);
+    resetOrderBtn.addEventListener("click", () => {
+      localStorage.removeItem(ORDER_KEY);
+      loadOrder();
+      render();
+    });
+
+    // URL 파라미터 code 자동 인증
+    window.addEventListener("DOMContentLoaded", () => {
+      const code = new URLSearchParams(location.search).get("code");
+      if (code) { codeInput.value = code; verify(); }
+    });
+  </script>
+</body>
+</html>
